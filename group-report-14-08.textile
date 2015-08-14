@@ -1,0 +1,213 @@
+
+
+UCL
+
+	FSE
+
+Sheng XU
+Youshu Liu
+
+
+[GS99: The MSc SSE/FSE Group Project]
+
+ Société Générale Real-Time Data Distribution Engine Project
+
+ 
+
+Contents
+
+
+
+
+Project Context and Objectives	2
+Potential approaches & related work	3
+Solution	3
+Evaluation	4
+Impact for client and other stakeholders	4
+Interesting lessons for other software engineers	6
+Future work	7
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+1.	Project Context and Objectives
+
+
+The project is based on the SG E-trading platform, the whole production has a strong desire to have the CDS RFQ pop ups properly integrated into Soc Gen’s existing credit pricer. This made sense both from an end user perspective and from a technology perspective as the credit pricer was fully integrated with the Soc Gen standard for GUI's, Unified.  Thus, the end goal was to produce a market leading RFQ pop up that was deployed as a unified module.
+Our primary focus is on replacing the weakly typed GenericDataRecord with a strongly typed object (POCO). As such, we need to create the relevant converters and serializers.
+The secondary objective is using the Protobuf-format rather than XML strings for messaging. The end goal is to put in place a solution that is faster and more lightweight than the existing process, without compromising the flexibility/robustness of the GDR.
+
+
+
+
+
+
+
+2.	Potential approaches & related work
+
+
+
+1.	Background Research : credit world
+2.	Serialized/ desterilized method
+3.	Analysis the existing system:
+a)	Static perspective: class diagram (StarUML)
+b)	Dynamic perpective: sequence diagram(SD edit)
+ 
+Component	Target Technologies	Standard
+Server	C#,Unity	Industry Standard
+MOM	Tibco EMS, RMDS, Protobuf	Industry Standard
+GUI	WPF	Industry Standard
+Testing 	Nunit, Moq	Industry Standard
+Project Management	JIRA	Industry Standard
+
+
+3. Solution
+
+We are working between the Gateway adapters and the RFQ Manager, where incoming and outgoing RFQs are transported via Tibco RV messages. The process for a one-way message is as follows:
+1.	New RFQ received from the ION bus, in the form of a CustomRecord
+2.	CustomRecord Transformed into a GefnericDataRecord
+3.	GenericDataRecord serialized into an xml-string and added to a Tibco message
+4.	Tibco (RV) message sent across to the RFQ Manager
+5.	Message deserialized into a GenericDataRecord
+6.	GenericDataRecord converted into a bondRfq
+7.	bondRfq enriched with message routing and market information
+8.	bondRfq serialized into an XML string for a Tibco (EMS) message and sent further
+The outgoing process is similar and works as follows:
+1.	RFQ Manager receives a response from the GUI as a BaseRfqClientResponse / BondRfqClientResponse
+2.	Strong typed class converted into a GenericDataRecord and serialized to XML
+3.	Deserialized into a GenericDataRecord in the gateways
+4.	GDR enriched with market specific information
+5.	Converted into a RecordEntry and sent to the Ion bus
+
+
+Our primary focus is on replacing the weakly typed GenericDataRecord with a strongly typed object (IncomingRfq). As such, we need to create the relevant converters and serializers.
+The secondary objective is using the Protobuf-format rather than XML strings for messaging
+The end goal is to put in place a solution that is faster and more lightweight than the existing process, without compromising the flexibility/robustness of the GDR.
+Using a common messaging class for incoming and outgoing messages is not sensible, as the relevant fields are significantly different, and some parts of the processes are already strongly typed and well designed.
+Incoming messages
+1.	Design incoming POCO (fields refer to here)
+2.	Write unit test cases for related classes in Incoming RFQ message process sequence diagram
+o	Start from (new) CustomRecordDataTransfer
+3.	Design protobuf-net class: related classes in Zeus and MDMS
+o	Zeus - https://itbox-svn/svn/CTT/CrederPricer/Zeus/trunk
+o	MDMS - https://itbox-svn/svn/CTT/CrederPricer/Mdms/Service/trunk
+4.	Implement and replace a (new) ObjectToStringTransformer
+5.	Write unit test cases for related classes in New RFQ process sequence diagram in RFQ Manager
+o	Start from (new) MessageAdapter
+6.	Implement new classes
+7.	Integration testing for whole incoming RFQ message (strategy and tools?)
+
+Outgoing messages
+The current outgoing message format (from Dealer's GUI through the RFQ Manager to the Gateway Adapters) is as follows:
+•	RFQ Manager uses a strongly typed class, BaseRfqClientResponse and generates a GDR from it - this has 12 fields only, by the looks of it
+•	The GDR is serialized, sent across to the Gateway Adapters and deserialized
+•	The GDR is enriched with product-specific fields from the {{mkv.function.config}}s (up to 42, detailed in ResponsePOCO spreadsheet on this page)
+o	Values are simply copied, with some altered keys (map -> mapName). Other values are introduced from fallback values (and using constants GatewayLoginConfig and TradingBookNumberConfig from_unity.GenericRfq.config
+o	Resulting GDR is then used as basis for the CustomEntry (Ion). Using the same mkv.function.config-file.
+o	Hence, no changes should be made at this stage to the data itself
+
+Our proposed solution would work as follows:
+1.	On the RFQ Manager side, use a strongly typed class, OutgoingRfq. This will have about 14-16 fields only
+2.	Serialize and deserialize -> now in the GatewayAdapter solution
+3.	Read the function (MkvFunctionParameterProvider to determine the market (Bloom/TWB/MAX) and the product type (various Accepts/DealerQuotes)
+4.	Create a GDR, by combining the OutgoingRfq fields with the relevant market/product related fields as determined in step 3.
+5.	Transform GDR into a RecordEntry (Ion format) as usual
+
+4. Evaluation
+
+
+4.1 Strongly Typed /loosely typed
+Const memory ,small memory allocation   /Non-const memory   
+The setter has clear target / no clear target, the gateway adopter has to add or remove the corresponding setter
+Use the serialized method without limits / only use standard .NET xml serialization system
+
+It means "this language uses a type system that I find distasteful". A "strongly typed" language by contrast is a language with a type system that I find pleasant.
+The terms are essentially meaningless and you should avoid them. Wikipedia lists eleven different meanings for "strongly typed", several of which are contradictory. This indicates that the odds of confusion being created are high in any conversation involving the term "strongly typed" or "weakly typed".
+All that you can really say with any certainty is that a "strongly typed" language under discussion has some additional restriction in the type system, either at runtime or compile time, that a "weakly typed" language under discussion lacks. What that restriction might be cannot be determined without further context.
+Instead of using "strongly typed" and "weakly typed", you should describe in detail what kind of type safety you mean. For example, C# is a statically typed language and a type safe language and amemory safe language, for the most part. C# allows all three of those forms of "strong" typing to be violated. The cast operator violates static typing; it says to the compiler "I know more about the runtime type of this expression than you do". If the developer is wrong, then the runtime will throw an exception in order to protect type safety. If the developer wishes to break type safety or memory safety, they can do so by turning off the type safety system by making an "unsafe" block. In an unsafe block you can use pointer magic to treat an int as a float (violating type safety) or to write to memory you do not own. (Violating memory safety.)
+C# imposes type restrictions that are checked at both compile-time and at runtime, thereby making it a "strongly typed" language compared to languages that do less compile-time checking or less runtime checking. C# also allows you to in special circumstances do an end-run around those restrictions, making it a "weakly typed" language compared with languages which do not allow you to do such an end-run.
+Which is it really? It is impossible to say; it depends on the point of view of the speaker and their attitude towards the various language features
+
+
+
+
+4.2 Protobuf  vs  standard .NET serialization system & Json 
+
+Reason #1: Schemas Are Awesome
+There is a certain painful irony to the fact that we carefully craft our data models inside our databases, maintain layers of code to keep these data models in check, and then allow all of that forethought to fly out the window when we want to send that data over the wire to another service. All too often we rely on inconsistent code at the boundaries between our systems that don’t enforce the structural components of our data that are so important. Encoding the semantics of your business objects once, in protoformat, is enough to help ensure that the signal doesn’t get lost between applications, and that the boundaries you create enforce your business rules.
+Reason #2: Backward Compatibility For Free
+Numbered fields in proto definitions obviate the need for version checks which is one of the explicitly stated motivations for the design and implementation of Protocol Buffers.
+Reason #3: Less Boilerplate Code
+In addition to explicit version checks and the lack of backward compatibility, JSON endpoints in HTTP based services typically rely on hand-written ad-hoc boilerplate code to handle the encoding and decoding of Ruby objects to and from JSON. Parser and Presenter classes often contain hidden business logic and expose the fragile nature of hand parsing each new data type when a stub class as generated by Protocol Buffers (that you generally never have to touch) can provide much of the same functionality without all of the headaches. As your schema evolves so too will your proto generated classes (once you regenerate them, admittedly), leaving more room for you to focus on the challenges of keeping your application going and building your product.
+Reason #4: Validations and Extensibility
+The required, optional, and repeated keywords in Protocol Buffers definitions are extremely powerful. They allow you to encode, at the schema level, the shape of your data structure, and the implementation details of how classes work in each language are handled for you. The Rubyprotocol_buffers library will raise exceptions, for example, if you try to encode an object instance which does not have the required fields filled in. You can also always change a field from beingrequired to being optional or vice-versa by simply rolling to a new numbered field for that value. Having this kind of flexibility encoded into the semantics of the serialization format is incredibly powerful. Yes 
+Since you can also embed proto definitions inside others, you can also have generic Request andResponse structures which allow for the transport of other data structures over the wire, creating an opportunity for truly flexible and safe data transfer between services. Database systems like Riak use protocol buffers to great effect - I recommend checking out their interface for some inspiration.
+Reason #5: Easy Language Interoperability
+Because Protocol Buffers are implemented in a variety of languages, they make interoperability between polyglot applications in your architecture that much simpler. If you’re introducing a new service with one in Java or Go, or even communicating with a backend written in Node, or Clojure, or Scala, you simply have to hand the proto file to the code generator written in the target language and you have some nice guarantees about the safety and interoperability between those architectures. The finer points of platform specific data types should be handled for you in the target language implementation, and you can get back to focusing on the hard parts of your problem instead of matching up fields and data types in your ad hoc JSON encoding and decoding schemes.
+
+Protocol Buffers offer several compelling advantages over JSON for sending data over the wire between internal services. While not a wholesale replacement for JSON, especially for services which are directly consumed by a web browser, Protocol Buffers offers very real advantages not only in the ways outlined above, but also typically in terms of speed of encoding and decoding, size of the data on the wire, and more.
+
+
+5. Impact for client and other stakeholders
+
+The Positive Impact:
+The payload has been largely reduced because of size reduction of the communication object. 
+
+
+The negative Impact:
+The new system is hard to maintain. When an new attribute adds, the corresponding setter and getter should also be added.
+
+6. Interesting lessons for other software engineers
+
+From this project we have consolidated our knowledge of Real-Time data distribution engine, in terms of their functions and limitations. 
+After that, we have learnt about researching on literatures and other resources (such as APIs and example source code) that are available on the Internet. These resources have made our progress much easier, especially in the initial stage, than if we have to do everything from stretch. In this sense, we hope that we will be building useful tools for others in the future. 
+Furthermore, we have learnt about integration of external tools into our code. However, the more external tools that we are employing, the more dependent we are on them. For example, we have adopted JGit in our code. We have used the diff function and the running time required for our tool is largely determined by the efficiency of the external tool. Therefore, optimization could be a concern. 
+During the development, since we use Git diff to compare the files in different revisions, we studied how the output of the Git diff is different from the traditional diff output. In addition, we deepened our understanding on how to measure the similarity between two strings by expressing the algorithm to compute the Levenshtein distance by Java programming language. 
+Lastly, we have experienced working as a team in software development. This involved organization of tasks, communication and dependencies on each other. For example, the person who designed the implementation has to explain clearly to other, so that everyone works in the same direction. Fortunately, the group discussion of literature has made us understand the topic better.
+
+The strategy of decreasing payload of server is from reducing the cost of transmission cost, and the transmission fee depends on the transmission message itself.
+
+But surely they mean something other than “unattractive” or “attractive”!
+
+I do exaggerate somewhat for comedic effect. So lets say: a more-strongly-typed language is one that has somerestriction in its type system that a more-weakly-typed language it is being compared to lacks. That’s all you can really say without more context.
+
+How can I have sensible conversations about languages and their type systems then?
+
+You can provide the missing context. Instead of using “strongly typed” and “weakly typed”, actually describe the restriction you mean. For example, C# is for the most part a statically typed language, because the compiler determines facts about the types of every expression. C# is for the most part a type safe language because it prevents values of one static type from being stored in variables of an incompatible type (and other similar type errors). And C# is for the most part a memory safe language because it prevents accidental access to bad memory.
+Thus, someone who thinks that “strongly typed” means “the language encourages static typing, type safety and memory safety in the vast majority of normal programs” would classify C# as a “strongly typed” language. C# is certainly more strongly typed than languages that do not have these restrictions in their type systems.
+But here’s the thing: because C# is a pragmatic language there is a way to override all three of those safety systems. Cast operators and “dynamic” in C# 4 override compile-time type checking and replace it with runtime type checking, and “unsafe” blocks allow you to turn off type safety and memory safety should you need to. Someone who thinks that “strongly typed” means “the language absolutely positively guarantees static typing, type safety and memory safety under all circumstances” would quite rightly classify C# as “weakly typed”. C# is not as strongly typed as languages that do enforce these restrictions all the time.
+So which is it, strong or weak? It is impossible to say because it depends on the point of view of the speaker, it depends on what they are comparing it to, and it depends on their attitude towards various language features. It’s therefore best to simply avoid these terms altogether, and speak more precisely about type system features. But for our project, it seems not that simple
+
+7. Future work
+
+Shift from RV to EMS messaging:
+1) Tibco RV is proffered choice for high speed messaging e..g publish of market data etc while Tibco EMS which is based upon JMS implementation is mostly used for more reliable messaging e.g. Order and trade and mostly work on acknowledgment . 
+
+2) Also topic and queue created on Tibco EMS are static in nature and they get created on Tibco EMS Server while Subject of Tibco RV is dynamic in nature.
+
+3) Tibco RV works on Bus model every node connected to bus have RVD running so no single point of failure if one node goes down other can still communicate with each other while in case of Tibco EMS work on Hub and Spoke model where  Tibco EMS Server is Single Point of failure because all topics and queues were created on this and publisher and subscriber connects to it , so if it went down all traffic will be stopped , though Tibco EMS Server could have another failover instance which can become primary in case required.
+
+8. Reference
+
+
+http://blog.marcgravell.com/search/label/protobuf-net
+http://www.codeproject.com/Articles/642677/Protobuf-net-the-
+unofficial-manual
+
+* * 
